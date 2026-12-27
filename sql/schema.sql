@@ -328,6 +328,7 @@ create table if not exists public.attempt_groups (
   user_id     uuid not null references public.profiles (id) on delete cascade,
   battery     text not null check (battery in ('comun', 'fem', 'mi', 'end', 'diet')),
   name        text not null default 'Intento',
+  shuffle     boolean not null default false,
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now()
 );

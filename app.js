@@ -264,6 +264,41 @@
     const g = viewGroup();
     return g ? g.answers : EMPTY;
   }
+  // Mezcla de opciones por intento (determinista: mismo orden al revisar).
+  function hashStr(s) {
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+  function seededRandom(seed) {
+    let t = seed >>> 0;
+    return function () {
+      t += 0x6D2B79F5;
+      let r = Math.imul(t ^ t >>> 15, 1 | t);
+      r ^= r + Math.imul(r ^ r >>> 7, 61 | r);
+      return ((r ^ r >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function optionOrder(q) {
+    const keys = Object.keys(q.opciones || {});
+    const g = viewGroup();
+    if (!g || !g.shuffle) return keys;
+    const order = keys.slice();
+    const rand = seededRandom(hashStr(g.id + ':' + q.uid));
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      const tmp = order[i]; order[i] = order[j]; order[j] = tmp;
+    }
+    return order;
+  }
+  function displayLetter(q, originalKey) {
+    const order = optionOrder(q);
+    const i = order.indexOf(originalKey);
+    return i >= 0 ? String.fromCharCode(97 + i) : String(originalKey || '').toLowerCase();
+  }
   function groupStats(g) {
     if (!g) return { answered: 0, correct: 0, pct: 0 };
     const answers = Object.values(g.answers || {});
@@ -282,12 +317,14 @@
     }
     return 'Intento ' + (max + 1);
   }
-  function createGroup(bat) {
+  function createGroup(bat, opts) {
+    opts = opts || {};
     const g = {
       id: newId(),
       battery: bat,
       name: nextAttemptName(bat),
       created_at: new Date().toISOString(),
+      shuffle: !!opts.shuffle,
       answers: {}
     };
     store.groups.push(g);
@@ -299,6 +336,7 @@
         user_id: session.user.id,
         battery: g.battery,
         name: g.name,
+        shuffle: !!g.shuffle,
         created_at: g.created_at
       }, { onConflict: 'id' }).then(({ error }) => {
         if (error) console.warn('[intentos]', error.message);
@@ -867,7 +905,7 @@
       save();
 
       const { data: rgroups, error: eg } = await SB.from('attempt_groups')
-        .select('id,battery,name,created_at')
+        .select('id,battery,name,created_at,shuffle')
         .eq('user_id', session.user.id)
         .order('created_at', { ascending: true });
       if (eg) { console.warn('[intentos]', eg.message); return; }
@@ -905,6 +943,7 @@
       for (const [id, rg] of remoteById) {
         const lg = localById.get(id);
         if (!lg) { store.groups.push(rg); continue; }
+        if (rg.shuffle != null) lg.shuffle = !!rg.shuffle;
         if (!lg.answers) lg.answers = {};
         for (const [uid, ra] of Object.entries(rg.answers)) {
           const la = lg.answers[uid];
@@ -947,6 +986,7 @@
           user_id: session.user.id,
           battery: g.battery,
           name: g.name,
+          shuffle: !!g.shuffle,
           created_at: g.created_at
         }));
         const { error } = await SB.from('attempt_groups').upsert(payload, { onConflict: 'id' });
@@ -1082,11 +1122,29 @@
       toast('Ya estás en un intento vacío.', 'ok');
       return;
     }
+    const m = $('#newAttemptModal');
+    if (!m) { beginNewAttempt(false); return; }
+    const cb = $('#newAttemptShuffle');
+    if (cb) {
+      try {
+        const saved = localStorage.getItem('epeosaki-shuffle-options');
+        cb.checked = saved === null ? false : saved === '1';
+      } catch (e) { cb.checked = false; }
+    }
+    m.classList.add('open');
+  }
+  function closeNewAttemptModal() {
+    const m = $('#newAttemptModal');
+    if (m) m.classList.remove('open');
+  }
+  function beginNewAttempt(shuffle) {
+    closeNewAttemptModal();
+    try { localStorage.setItem('epeosaki-shuffle-options', shuffle ? '1' : '0'); } catch (e) { /* sin almacenamiento */ }
     state.reviewGroupId = null;
-    const g = createGroup(state.bat);
+    const g = createGroup(state.bat, { shuffle: !!shuffle });
     renderAttemptSelect();
     renderAll(false);
-    toast(g.name + ' iniciado', 'ok');
+    toast(g.name + ' iniciado' + (g.shuffle ? ' · respuestas mezcladas' : ''), 'ok');
   }
 
   function groupFirstQuestion(g) {
@@ -1445,9 +1503,11 @@
     if (!q) return;
     disputeUid = uid;
     $('#disputeQ').innerHTML = `<b>Pregunta ${q.numero}.</b> ${esc(q.pregunta)}`;
-    $('#disputeOpts').innerHTML = Object.entries(q.opciones).map(([k, v]) =>
-      `<label class="disopt"><input type="radio" name="disopt" value="${k}"><span><b>${k})</b> ${esc(v)}</span></label>`
-    ).join('');
+    $('#disputeOpts').innerHTML = optionOrder(q).map((k, i) => {
+      const v = (q.opciones || {})[k];
+      const label = String.fromCharCode(97 + i);
+      return `<label class="disopt"><input type="radio" name="disopt" value="${k}"><span><b>${label})</b> ${esc(v)}</span></label>`;
+    }).join('');
     $('#disputeComment').value = '';
     $('#disputeMsg').textContent = '';
     $('#disputeModal').classList.add('open');
@@ -1515,7 +1575,7 @@
     }
     if (mine && !mine.is_correct) {
       return `<div class="confirm-row">
-        <span class="confirm-done bad">&#9888; Has indicado que la respuesta correcta es <b>${esc(mine.suggested_answer || '?')})</b></span>
+        <span class="confirm-done bad">&#9888; Has indicado que la respuesta correcta es <b>${esc(mine.suggested_answer ? displayLetter(q, mine.suggested_answer) : '?')})</b></span>
         <button class="btn ghost" type="button" data-unconfirm="${q.uid}">Retirar</button>
       </div>`;
     }
@@ -1705,7 +1765,8 @@
     lines.push('');
     lines.push(String(q.pregunta || '').trim());
     lines.push('');
-    for (const [k, v] of Object.entries(q.opciones || {})) lines.push(k + ') ' + v);
+    const order = optionOrder(q);
+    order.forEach((k, i) => lines.push(String.fromCharCode(97 + i) + ') ' + (q.opciones || {})[k]));
     return lines.join('\n');
   }
 
@@ -1718,8 +1779,8 @@
     const newTxt = newK && q.opciones ? q.opciones[newK] : null;
     return `<div class="correction-notice">
       <b class="title">Respuesta modificada</b>
-      <div class="row old">Antes: <b>${oldK ? esc(oldK) + ')' : '—'}</b> ${oldTxt ? esc(oldTxt) : ''}</div>
-      <div class="row new">Ahora: <b>${newK ? esc(newK) + ')' : '—'}</b> ${newTxt ? esc(newTxt) : ''}</div>
+      <div class="row old">Antes: <b>${oldK ? esc(displayLetter(q, oldK)) + ')' : '—'}</b> ${oldTxt ? esc(oldTxt) : ''}</div>
+      <div class="row new">Ahora: <b>${newK ? esc(displayLetter(q, newK)) + ')' : '—'}</b> ${newTxt ? esc(newTxt) : ''}</div>
       ${o.updated_at ? `<div class="date">Fecha del cambio: ${esc(fmtDate(o.updated_at))}</div>` : ''}
     </div>`;
   }
@@ -1785,7 +1846,7 @@
   function questionHtml(q, opts) {    opts = opts || {};
     const a = viewAnswers()[q.uid];
     const review = !!reviewGroup();
-    const entries = Object.entries(q.opciones || {});
+    const entries = optionOrder(q).map(k => [k, (q.opciones || {})[k]]);
     let html = `<div class="qhead">
       <span class="num">Pregunta ${q.numero}</span>
       ${opts.caseView ? '' : `<span class="tag">${esc(topicOf(q))}</span>`}
@@ -1808,21 +1869,22 @@
     if (!q.answer) {
       html += `<div class="notes">${esc(q.notas || 'Pregunta defectuosa: no tiene una respuesta correcta validada.')} No se puede responder hasta que un administrador establezca la respuesta correcta.</div>`;
     }
-    html += '<div class="options">' + entries.map(([k, v]) => {
+    html += '<div class="options">' + entries.map(([k, v], i) => {
       let cls = 'opt';
       if (a) {
         if (k === q.answer) cls += ' correct';
         else if (k === a.pick) cls += ' wrong';
         else cls += ' dim';
       }
-      return `<button class="${cls}" type="button" data-k="${k}" data-uid="${q.uid}" ${(a || review || !q.answer) ? 'disabled' : ''}><span class="k">${k}</span><span class="t">${esc(v)}</span></button>`;
+      const label = String.fromCharCode(97 + i);
+      return `<button class="${cls}" type="button" data-k="${k}" data-uid="${q.uid}" ${(a || review || !q.answer) ? 'disabled' : ''}><span class="k">${label}</span><span class="t">${esc(v)}</span></button>`;
     }).join('') + '</div>';
 
     if (a) {
       const ok = a.pick === q.answer;
       html += `<div class="feedback show ${ok ? 'ok' : 'bad'}">${ok ? '&#10003; Correcto' : '&#10007; Incorrecto'}
-        <small>Tu respuesta: <b>${esc(a.pick)})</b> ${esc(q.opciones[a.pick] || '')} &middot;
-        Correcta: <b>${String(q.answer).toLowerCase()})</b> ${esc(q.opciones[q.answer])}</small></div>`;
+        <small>Tu respuesta: <b>${esc(displayLetter(q, a.pick))})</b> ${esc(q.opciones[a.pick] || '')} &middot;
+        Correcta: <b>${esc(displayLetter(q, q.answer))})</b> ${esc(q.opciones[q.answer])}</small></div>`;
       html += sourceHtml(q);
       if (q.notas) html += `<div class="notes">${esc(q.notas)}</div>`;
     } else if (review) {
@@ -2203,6 +2265,7 @@
           user_id: session.user.id,
           battery: g.battery,
           name: g.name,
+          shuffle: !!g.shuffle,
           created_at: g.created_at
         }, { onConflict: 'id' });
         if (e1) { console.warn('[intentos]', e1.message); return; }
@@ -3175,6 +3238,14 @@
   bind('#askCancel', 'click', () => closeAsk(false));
   bind('#askModal', 'click', (e) => { if (e.target.id === 'askModal') closeAsk(false); });
 
+  // Nuevo intento (mezclar respuestas)
+  bind('#newAttemptOk', 'click', () => {
+    const cb = $('#newAttemptShuffle');
+    beginNewAttempt(!!(cb && cb.checked));
+  });
+  bind('#newAttemptCancel', 'click', closeNewAttemptModal);
+  bind('#newAttemptModal', 'click', (e) => { if (e.target.id === 'newAttemptModal') closeNewAttemptModal(); });
+
   // Discrepancias
   bind('#disputeClose', 'click', () => $('#disputeModal').classList.remove('open'));
   bind('#disputeCancel', 'click', () => $('#disputeModal').classList.remove('open'));
@@ -3219,6 +3290,8 @@
     if (e.key === 'Escape') {
       const ask = $('#askModal');
       if (ask && ask.classList.contains('open')) { closeAsk(false); return; }
+      const nam = $('#newAttemptModal');
+      if (nam && nam.classList.contains('open')) { closeNewAttemptModal(); return; }
       ['#authModal', '#disputeModal', '#blocksModal', '#deleteModal'].forEach(s => {
         const n = $(s); if (n) n.classList.remove('open');
       });
@@ -3232,7 +3305,14 @@
     const a = viewAnswers()[q.uid];
     const k = e.key.toLowerCase();
     const map = { '1': 'a', '2': 'b', '3': 'c', '4': 'd', a: 'a', b: 'b', c: 'c', d: 'd' };
-    if (!a && !state.reviewGroupId && map[k] && state.view === 'q') { e.preventDefault(); answer(q.uid, map[k]); return; }
+    if (!a && !state.reviewGroupId && map[k] && state.view === 'q') {
+      e.preventDefault();
+      const order = optionOrder(q);
+      const idx = 'abcd'.indexOf(map[k]);
+      const origKey = idx >= 0 && order[idx] ? order[idx] : map[k];
+      answer(q.uid, origKey);
+      return;
+    }
     if (e.key === 'ArrowRight' || e.key === 'Enter') { e.preventDefault(); jump(1); }
     if (e.key === 'ArrowLeft') { e.preventDefault(); jump(-1); }
   });

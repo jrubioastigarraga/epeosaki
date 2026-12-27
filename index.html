@@ -1030,6 +1030,24 @@ details#asideQuestions{border:0;border-radius:var(--radius);box-shadow:var(--sha
   </div>
 </div>
 
+<!-- Nuevo intento: opción de mezclar respuestas -->
+<div class="modal" id="newAttemptModal" role="dialog" aria-modal="true">
+  <div class="modal-card ask-card">
+    <div class="ask-body">
+      <h3>Nuevo intento</h3>
+      <p>Las opciones de cada pregunta aparecerán en un orden distinto.</p>
+      <label class="terms-check" style="text-align:left;margin:0 0 18px">
+        <input type="checkbox" id="newAttemptShuffle">
+        <span>Mezclar el orden de las respuestas</span>
+      </label>
+      <div class="ask-actions">
+        <button class="btn" id="newAttemptCancel" type="button">Cancelar</button>
+        <button class="btn primary" id="newAttemptOk" type="button">Empezar</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- Bloques que practica el usuario -->
 <div class="modal" id="blocksModal">
   <div class="modal-card" style="max-width:520px">
