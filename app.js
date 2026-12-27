@@ -13,10 +13,11 @@
     comun: { data: { meta: {}, preguntas: [] }, label: 'Batería común', sub: 'Temario común · 200 preguntas' },
     fem: { data: { meta: {}, preguntas: [] }, label: 'INF Enfermedades Infecciosas', sub: 'Enfermedades Infecciosas · 500 preguntas' },
     mi: { data: { meta: {}, preguntas: [] }, label: 'Medicina Interna', sub: 'Medicina Interna · 500 preguntas' },
-    end: { data: { meta: {}, preguntas: [] }, label: 'Endocrinología y Nutrición', sub: 'Endocrinología y Nutrición · 500 preguntas' }
+    end: { data: { meta: {}, preguntas: [] }, label: 'Endocrinología y Nutrición', sub: 'Endocrinología y Nutrición · 500 preguntas' },
+    diet: { data: { meta: {}, preguntas: [] }, label: 'Nutrición Humana y Dietética', sub: 'Nutrición Humana y Dietética · 500 preguntas' }
   };
   const BAT_KEYS = Object.keys(BATS);
-  const BAT_SHORT = { comun: 'Común', fem: 'INF', mi: 'MI', end: 'END' };
+  const BAT_SHORT = { comun: 'Común', fem: 'INF', mi: 'MI', end: 'END', diet: 'DIET' };
   const emptyActive = () => { const o = {}; for (const k of BAT_KEYS) o[k] = null; return o; };
 
   function rebuildDataset(raw) {
@@ -113,6 +114,21 @@
       .catch(() => { /* sin copia local: la batería aparecerá vacía */ });
   }
 
+  // Copia local de Nutrición Humana y Dietética (mismo comportamiento que Endocrinología).
+  if (!(RAW.diet && RAW.diet.preguntas && RAW.diet.preguntas.length)) {
+    fetch('data/dietetica.json', { cache: 'force-cache' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(b => {
+        if (!b || !Array.isArray(b.preguntas)) return;
+        if (RAW.diet && RAW.diet.preguntas && RAW.diet.preguntas.length) return;
+        RAW.diet = { meta: b.meta || {}, preguntas: b.preguntas };
+        rebuildDataset(RAW);
+        renderAttemptSelect();
+        renderAll(false);
+      })
+      .catch(() => { /* sin copia local: la batería aparecerá vacía */ });
+  }
+
   // ============================================================
   //  Utilidades
   // ============================================================
@@ -161,6 +177,7 @@
     if (q.bat === 'fem') return 'INF · general';
     if (q.bat === 'mi') return 'MI · general';
     if (q.bat === 'end') return 'END · general';
+    if (q.bat === 'diet') return 'DIET · general';
     return 'General';
   }
 
@@ -447,6 +464,20 @@
           }
         } catch (e) {
           console.warn('[dataset] Sin copia local de Endocrinología:', e.message || e);
+        }
+      }
+      // Copia local de Nutrición Humana y Dietética mientras no esté cargada en Supabase.
+      if (!remote.diet || !(remote.diet.preguntas || []).length) {
+        try {
+          const res = await fetch('data/dietetica.json', { cache: 'force-cache' });
+          if (res.ok) {
+            const bundle = await res.json();
+            if (bundle && Array.isArray(bundle.preguntas) && bundle.preguntas.length) {
+              remote.diet = { meta: bundle.meta || {}, preguntas: bundle.preguntas };
+            }
+          }
+        } catch (e) {
+          console.warn('[dataset] Sin copia local de Dietética:', e.message || e);
         }
       }
       remote.fuentes = (bibRes.data || []).map(r =>
@@ -2819,7 +2850,8 @@
       comun: 'Temario común',
       fem: 'Temario específico (INF Enfermedades Infecciosas)',
       mi: 'Temario específico (Medicina Interna)',
-      end: 'Temario específico (Endocrinología y Nutrición)'
+      end: 'Temario específico (Endocrinología y Nutrición)',
+      diet: 'Temario específico (Nutrición Humana y Dietética)'
     };
     let html = '';
     for (const g of BAT_KEYS) {
